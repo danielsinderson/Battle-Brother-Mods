@@ -152,6 +152,7 @@ the_mentors_scenario <- inherit("scripts/scenarios/world/starting_scenario", {
 		local melee_mentors = [bros[0]];
 		foreach(mentor in melee_mentors) {
 			mentor.setStartValuesEx(getMeleeBackgrounds(false));
+			removeExcludedTraits(mentor);
 
 			// Level them to 3. As with Established Company, the level-ups are
 			// left pending so the player resolves them - the decent talent
@@ -160,8 +161,9 @@ the_mentors_scenario <- inherit("scripts/scenarios/world/starting_scenario", {
 			mentor.m.LevelUps = 2;
 			mentor.m.Level = 3;
 
-			// Decent stars: two two-star talents and a one-star.
-			setTalentStars(mentor, [2, 2, 1], "melee_mentor");
+			// Decent stars: either two two-star talents and a one-star,
+			// or one three-star talent and two one-stars.
+			setTalentStars(mentor, getMentorStars(), "melee_mentor");
 			addMentorFlavor(mentor);
 			getRandomMoodEffects(mentor, false);
 		}
@@ -172,6 +174,7 @@ the_mentors_scenario <- inherit("scripts/scenarios/world/starting_scenario", {
 		local ranged_mentors = [bros[1]];
 		foreach(mentor in ranged_mentors) {
 			mentor.setStartValuesEx(getRangedBackgrounds(false));
+			removeExcludedTraits(mentor);
 
 			// Level them to 3. As with Established Company, the level-ups are
 			// left pending so the player resolves them - the decent talent
@@ -180,25 +183,38 @@ the_mentors_scenario <- inherit("scripts/scenarios/world/starting_scenario", {
 			mentor.m.LevelUps = 2;
 			mentor.m.Level = 3;
 
-			// Decent stars: two two-star talents and a one-star.
-			setTalentStars(mentor, [2, 2, 1], "ranged_mentor");
+			// Decent stars: either two two-star talents and a one-star,
+			// or one three-star talent and two one-stars.
+			setTalentStars(mentor, getMentorStars(), "ranged_mentor");
 			addMentorFlavor(mentor);
 			getRandomMoodEffects(mentor, false);
 		}
 		ranged_mentors[0].setPlaceInFormation(4);
 
 		// --- The students: two lowborn brothers, level 1, excellent potential. ---
-		local students = [bros[2], bros[3]];
-		foreach(student in students) {
-			student.setStartValuesEx(getLowbornBackgrounds());
+		local melee_students = [bros[2]];
+		foreach(student in melee_students) {
+			student.setStartValuesEx(getMeleeLowbornBackgrounds());
+			removeExcludedTraits(student);
 
 			// Excellent potential: two three-star talents and a two-star.
-			setTalentStars(student, [3, 3, 2], "mentee");
+			setTalentStars(student, [3, 3, 2], "melee_mentee");
 			addStudentFlavor(student);
 			getRandomMoodEffects(student, false);
 		}
-		students[0].setPlaceInFormation(5);
-		students[1].setPlaceInFormation(6);
+		melee_students[0].setPlaceInFormation(5);
+
+		local ranged_students = [bros[3]];
+		foreach(student in ranged_students) {
+			student.setStartValuesEx(getRangedLowbornBackgrounds());
+			removeExcludedTraits(student);
+
+			// Excellent potential: two three-star talents and a two-star.
+			setTalentStars(student, [3, 3, 2], "ranged_mentee");
+			addStudentFlavor(student);
+			getRandomMoodEffects(student, false);
+		}
+		ranged_students[0].setPlaceInFormation(6);
 
 		local foodBudget = Math.rand(100, 140) - (World.Assets.getEconomicDifficulty() * 20);
 		local foodItems = getFoodItems(foodBudget);
@@ -234,55 +250,160 @@ the_mentors_scenario <- inherit("scripts/scenarios/world/starting_scenario", {
 		m.MoodEffects = null;
 	}
 
+	// Rolls a mentor's talent star spread: either two two-star talents and
+	// a one-star, or one three-star talent and two one-stars.
+	function getMentorStars() {
+		local options = [
+			[2, 1, 1],
+			[1, 2, 1],
+			[2, 2, 1],
+			[3, 1, 1],
+			[1, 3, 1],
+			[2, 2, 2],
+			[3, 2, 1],
+			[2, 3, 1]
+		];
+		return options[Math.rand(0, options.len() - 1)];
+	}
+
+	// Returns a shuffled copy of _arr, so star counts land on a random
+	// attribute within the chosen set rather than always the same slot.
+	function shuffled(_arr) {
+		local pool = clone _arr;
+		local result = [];
+		while (pool.len() > 0) {
+			local index = Math.rand(0, pool.len() - 1);
+			result.push(pool[index]);
+			pool.remove(index);
+		}
+		return result;
+	}
+
 	// Assign talent "stars" to a brother. Existing talents are cleared, then
-	// each entry in _starCounts is applied to a distinct attribute drawn from a
-	// pool weighted toward generally useful, melee-leaning stats (so most
-	// brothers make good frontline prospects, with the occasional ranged gift).
+	// each entry in _starCounts is applied to a distinct attribute. Mentors
+	// (bro_type "ranged_mentor"/"melee_mentor") draw their three attributes
+	// from a curated set of triples; everyone else draws from a pool weighted
+	// toward generally useful, melee-leaning stats.
 	function setTalentStars(_bro, _starCounts, bro_type) {
 		for (local i = 0; i < _bro.m.Talents.len(); i = ++i) {
 			_bro.m.Talents[i] = 0;
 		}
 
-		local weightedPool = [
-			Const.Attributes.MeleeSkill,
-			Const.Attributes.Fatigue,
-			Const.Attributes.MeleeDefense,
-			Const.Attributes.Hitpoints,
-			Const.Attributes.Initiative,
-			Const.Attributes.Bravery,
-			// Const.Attributes.RangedDefense,
-			Const.Attributes.RangedSkill
-		];
-
-		if (bro_type == "melee_mentor") {
-			weightedPool.extend([
-				Const.Attributes.MeleeSkill,
-				Const.Attributes.MeleeSkill,
-				Const.Attributes.MeleeDefense,
-				Const.Attributes.MeleeDefense
-			]);
-		}
-
+		// Mentors draw their three talents from a curated set of attribute
+		// triples (rather than an independently-weighted pool), so every roll
+		// produces a coherent, thematically sound combination.
 		if (bro_type == "ranged_mentor") {
-			weightedPool.extend([
-				Const.Attributes.RangedSkill,
-				Const.Attributes.RangedSkill,
-				Const.Attributes.RangedSkill,
+			local sets = [
+				[Const.Attributes.RangedSkill, Const.Attributes.Fatigue, Const.Attributes.Initiative],
+				[Const.Attributes.RangedSkill, Const.Attributes.Fatigue, Const.Attributes.Hitpoints],
+				[Const.Attributes.RangedSkill, Const.Attributes.Initiative, Const.Attributes.Hitpoints],
+				[Const.Attributes.RangedSkill, Const.Attributes.Fatigue, Const.Attributes.Bravery],
+				[Const.Attributes.RangedSkill, Const.Attributes.MeleeSkill, Const.Attributes.Hitpoints],
+				[Const.Attributes.RangedSkill, Const.Attributes.MeleeSkill, Const.Attributes.MeleeDefense],
+				[Const.Attributes.RangedSkill, Const.Attributes.MeleeSkill, Const.Attributes.Fatigue]
+			];
+			local chosenSet = sets[Math.rand(0, sets.len() - 1)];
+			foreach(i, attribute in chosenSet) {
+				_bro.m.Talents[attribute] = _starCounts[i];
+			}
+			return;
+		} else if (bro_type == "melee_mentor") {
+			local sets = [
+				[Const.Attributes.MeleeDefense, Const.Attributes.MeleeSkill, Const.Attributes.Hitpoints],
+				[Const.Attributes.MeleeDefense, Const.Attributes.MeleeSkill, Const.Attributes.Fatigue],
+				[Const.Attributes.MeleeDefense, Const.Attributes.MeleeSkill, Const.Attributes.Initiative]
+			];
+			local chosenSet = sets[Math.rand(0, sets.len() - 1)];
+			foreach(i, attribute in chosenSet) {
+				_bro.m.Talents[attribute] = _starCounts[i];
+			}
+			return;
+		} else if (bro_type == "ranged_mentee") {
+			local sets = [
+				[Const.Attributes.RangedSkill, Const.Attributes.Fatigue, Const.Attributes.Initiative],
+				[Const.Attributes.RangedSkill, Const.Attributes.Fatigue, Const.Attributes.Hitpoints],
+
+				[Const.Attributes.MeleeSkill, Const.Attributes.Fatigue, Const.Attributes.Bravery],
+				[Const.Attributes.RangedSkill, Const.Attributes.Fatigue, Const.Attributes.Bravery],
+				[Const.Attributes.RangedSkill, Const.Attributes.MeleeSkill, Const.Attributes.Bravery],
+
+				[Const.Attributes.RangedSkill, Const.Attributes.MeleeSkill, Const.Attributes.Hitpoints],
+				[Const.Attributes.RangedSkill, Const.Attributes.MeleeSkill, Const.Attributes.MeleeDefense],
+				[Const.Attributes.RangedSkill, Const.Attributes.MeleeSkill, Const.Attributes.Fatigue],
+				[Const.Attributes.RangedSkill, Const.Attributes.MeleeSkill, Const.Attributes.MeleeDefense]
+			];
+			local chosenSet = sets[Math.rand(0, sets.len() - 1)];
+			foreach(i, attribute in chosenSet) {
+				_bro.m.Talents[attribute] = _starCounts[i];
+			}
+			return;
+		} else if (bro_type == "melee_mentee") {
+			local sets = [
+				[Const.Attributes.MeleeSkill, Const.Attributes.MeleeDefense, Const.Attributes.Hitpoints],
+				[Const.Attributes.MeleeSkill, Const.Attributes.MeleeDefense, Const.Attributes.Fatigue],
+				[Const.Attributes.MeleeSkill, Const.Attributes.MeleeDefense, Const.Attributes.Initiative],
+
+				[Const.Attributes.MeleeDefense, Const.Attributes.Hitpoints, Const.Attributes.Bravery],
+				[Const.Attributes.MeleeDefense, Const.Attributes.Fatigue, Const.Attributes.Bravery],
+				[Const.Attributes.MeleeDefense, Const.Attributes.Hitpoints, Const.Attributes.Initiative],
+
+				[Const.Attributes.MeleeSkill, Const.Attributes.Fatigue, Const.Attributes.Initiative],
+			];
+			local chosenSet = sets[Math.rand(0, sets.len() - 1)];
+			foreach(i, attribute in chosenSet) {
+				_bro.m.Talents[attribute] = _starCounts[i];
+			}
+			return;
+		} else {
+			local weightedPool = [
+				Const.Attributes.MeleeSkill,
 				Const.Attributes.Fatigue,
+				Const.Attributes.MeleeDefense,
+				Const.Attributes.Hitpoints,
 				Const.Attributes.Initiative,
-			]);
+				Const.Attributes.Bravery,
+				// Const.Attributes.RangedDefense,
+				Const.Attributes.RangedSkill
+			];
+
+			local chosen = [];
+			foreach(starCount in _starCounts) {
+				local attribute;
+				do {
+					attribute = weightedPool[Math.rand(0, weightedPool.len() - 1)];
+				} while (chosen.find(attribute) != null);
+
+				chosen.push(attribute);
+				_bro.m.Talents[attribute] = starCount;
+			}
+			return;
 		}
+	}
 
+	// Traits that should never appear on a mentor or student. Rolled traits
+	// are only known once the background is applied, so this is called
+	// after setStartValuesEx() for each bro.
+	function getExcludedTraits() {
+		return [
+			"trait.clubfooted",
+			"trait.asthmatic",
+			"trait.disloyal",
+			"trait.craven",
+			"trait.clumsy",
+			"trait.dastard",
+			"trait.dumb",
+			"trait.fainthearted",
+			"trait.fragile",
+			"trait.insecure",
+			"trait.superstitious"
+		];
+	}
 
-		local chosen = [];
-		foreach(starCount in _starCounts) {
-			local attribute;
-			do {
-				attribute = weightedPool[Math.rand(0, weightedPool.len() - 1)];
-			} while (chosen.find(attribute) != null);
-
-			chosen.push(attribute);
-			_bro.m.Talents[attribute] = starCount;
+	function removeExcludedTraits(_bro) {
+		foreach(traitID in getExcludedTraits()) {
+			if (_bro.getSkills().hasSkill(traitID)) {
+				_bro.getSkills().remove(_bro.getSkills().getSkillByID(traitID));
+			}
 		}
 	}
 
@@ -308,26 +429,28 @@ the_mentors_scenario <- inherit("scripts/scenarios/world/starting_scenario", {
 		_bro.getBackground().m.RawDescription += "\n\n" + lines[Math.rand(0, lines.len() - 1)];
 	}
 
-	function getLowbornBackgrounds() {
+	function getMeleeLowbornBackgrounds() {
 		local LOWBORN_BACKGROUNDS = [
 			"beggar_background",
 			"butcher_background",
 			"cripple_background",
 			"daytaler_background",
+			"deserter_background",
 			"farmhand_background",
 			"fisherman_background",
 			"gravedigger_background",
 			"graverobber_background",
+			"historian_background",
 			"houndmaster_background",
+			"juggler_background",
 			"lumberjack_background",
 			"militia_background",
 			"miller_background",
 			"miner_background",
+			"monk_background",
 			"peddler_background",
-			"poacher_background",
 			"ratcatcher_background",
 			"refugee_background",
-			"shepherd_background",
 			"squire_background",
 			"tailor_background",
 			"thief_background",
@@ -341,11 +464,37 @@ the_mentors_scenario <- inherit("scripts/scenarios/world/starting_scenario", {
 				"cripple_southern_background",
 				"daytaler_southern_background",
 				"fisherman_southern_background",
-				"manhunter_background",
+				//"indebted_background",
+				//"southern_indebted_background",
+				//"barbarian_indebted_background",
 				"peddler_southern_background",
-				"shepherd_southern_background",
 				"tailor_southern_background",
 				"thief_southern_background"
+			]);
+		}
+
+		return LOWBORN_BACKGROUNDS;
+	}
+
+	function getRangedLowbornBackgrounds() {
+		local LOWBORN_BACKGROUNDS = [
+			"bowyer_background",
+			"cripple_background",
+			"deserter_background",
+			"juggler_background",
+			"militia_background",
+			"poacher_background",
+			"shepherd_background",
+			"squire_background"
+		];
+
+		if (Const.DLC.Desert) {
+			LOWBORN_BACKGROUNDS.extend([
+				"cripple_southern_background",
+				//"indebted_background",
+				//"southern_indebted_background",
+				//"barbarian_indebted_background",
+				"shepherd_southern_background"
 			]);
 		}
 
@@ -355,33 +504,19 @@ the_mentors_scenario <- inherit("scripts/scenarios/world/starting_scenario", {
 	function getMeleeBackgrounds(lowOnly = true) {
 		local COMBAT_BACKGROUNDS = [
 			"bastard_background",
-			// "brawler_background",
-			// "caravan_hand_background",
-			// "deserter_background",
-			"disowned_noble_background",
-			// "killer_on_the_run_background",
-			// "wildman_background",
-			// "witchhunter_background"
+			"disowned_noble_background"
 		];
 
 		if (!lowOnly) {
 			COMBAT_BACKGROUNDS = [
 				"adventurous_noble_background",
 				"hedge_knight_background",
-				// "hunter_background",
-				"paladin_background",
 				"raider_background",
 				"retired_soldier_background",
 				"sellsword_background",
 				"swordmaster_background"
 			];
 		}
-
-		if (Const.DLC.Unhold && !lowOnly) {
-			COMBAT_BACKGROUNDS.extend([
-				"beast_hunter_background"
-			]);
-		};
 
 		if (Const.DLC.Wildmen && !lowOnly) {
 			COMBAT_BACKGROUNDS.extend([
@@ -393,8 +528,7 @@ the_mentors_scenario <- inherit("scripts/scenarios/world/starting_scenario", {
 			COMBAT_BACKGROUNDS.extend([
 				"assassin_southern_background",
 				"gladiator_background",
-				"nomad_background",
-				// "nomad_ranged_background"
+				"nomad_background"
 			]);
 		};
 
@@ -403,26 +537,14 @@ the_mentors_scenario <- inherit("scripts/scenarios/world/starting_scenario", {
 
 	function getRangedBackgrounds(lowOnly = true) {
 		local COMBAT_BACKGROUNDS = [
-			"bastard_background",
-			// "brawler_background",
-			// "caravan_hand_background",
-			// "deserter_background",
-			// "disowned_noble_background",
-			// "killer_on_the_run_background",
-			// "wildman_background",
+			"poacher_background",
 			"witchhunter_background"
 		];
 
 		if (!lowOnly) {
 			COMBAT_BACKGROUNDS = [
-				// "adventurous_noble_background",
-				// "hedge_knight_background",
 				"hunter_background",
-				// "paladin_background",
-				// "raider_background",
-				"retired_soldier_background",
-				"sellsword_background",
-				// "swordmaster_background"
+				"sellsword_background"
 			];
 		}
 
@@ -432,17 +554,8 @@ the_mentors_scenario <- inherit("scripts/scenarios/world/starting_scenario", {
 			]);
 		};
 
-		if (Const.DLC.Wildmen && !lowOnly) {
-			COMBAT_BACKGROUNDS.extend([
-				"barbarian_background"
-			]);
-		};
-
 		if (Const.DLC.Desert && !lowOnly) {
 			COMBAT_BACKGROUNDS.extend([
-				// "assassin_southern_background",
-				// "gladiator_background",
-				// "nomad_background",
 				"nomad_ranged_background"
 			]);
 		};
